@@ -563,7 +563,6 @@ def chat(request):
 @login_required
 def point(request):
     if request.method != 'POST': return HttpResponseNotFound("not found")
-    user_id = request.user.id
     username = request.user.username
     tz = pytz.timezone("US/Mountain")
     timezone.now()
@@ -573,22 +572,24 @@ def point(request):
     longitude = json_content['longitude']
     altitude = json_content.get('altitude', None)
     _color = json_content.get('color', "#ff0000")
-    station = Station.objects.filter(hardware_number=user_id).first()
-    if station == None:
+    profile, _ = UserProfile.objects.get_or_create(user=request.user)
+    station = profile.map_station
+    if station is None:
         station_profile = StationProfile.objects.first()
-        if station_profile == None:
+        if station_profile is None:
             station_profile = StationProfile(name="default", configuration={"firmware": "2.2.17"}, compatible_firmwares=["2.2.17"])
             station_profile.save()
         hardware = Hardware.objects.filter(hardware_type=6).first()
-        if hardware == None:
+        if hardware is None:
             hardware = Hardware(hardware_type=6, name='tbeam', station_type='infrastructure')
             hardware.save()
         station = Station(
             hardware=hardware,
             station_profile=station_profile,
-            hardware_number=user_id,
-            hardware_node='na',
-            station_type=hardware.station_type,
+            name=username,
+            hardware_number=allocate_synthetic_hardware_number(),
+            hardware_node=f'browser-{request.user.id}',
+            station_type='browser',
             updated_at=time,
             features = {
                 "type": "Feature",
@@ -597,7 +598,7 @@ def point(request):
                     "label": username,
                     "time": time.isoformat(),
                     "hardware": hardware.hardware_type,
-                    "node_type": hardware.station_type,
+                    "node_type": "browser",
                     "altitude": altitude,
                     "coordinates": [longitude, latitude],
                     "ground_speed": 0,
@@ -618,6 +619,8 @@ def point(request):
             },
             short_name=username)
         station.save()
+        profile.map_station = station
+        profile.save(update_fields=['map_station'])
     position_log = PositionLog(
         station=station,
         latitude=latitude,

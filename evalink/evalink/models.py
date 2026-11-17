@@ -1,4 +1,5 @@
 from datetime import timezone as datetime_timezone
+import random
 
 from django.db import models
 from django.conf import settings
@@ -41,6 +42,16 @@ class Station(models.Model):
     asset = models.CharField(max_length=255, null=True, blank=True)
     def outside(self, fence):
         return self.last_position and fence.outside(self.last_position.latitude, self.last_position.longitude)
+
+
+def allocate_synthetic_hardware_number():
+    """Unique hardware_number outside the typical Meshtastic node-ID range."""
+    for _ in range(32):
+        number = random.randint(10**15, 10**16 - 1)
+        if not Station.objects.filter(hardware_number=number).exists():
+            return number
+    raise RuntimeError('Could not allocate a unique synthetic hardware_number')
+
 
 class StationMeasure(models.Model):
     station = models.ForeignKey(Station, on_delete=models.CASCADE, null=False, db_index=True)
@@ -164,6 +175,14 @@ class UserProfile(models.Model):
     """One-to-one extension of User; use for app-specific user data (e.g. campus)."""
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profile', db_index=True)
     campus = models.ForeignKey('Campus', on_delete=models.SET_NULL, null=True, blank=True, db_index=True)
+    map_station = models.ForeignKey(
+        'Station',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='owned_by_profiles',
+        db_index=True,
+    )
 
 
 class Campus(models.Model):
