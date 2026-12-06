@@ -38,4 +38,5 @@ urlpatterns = [
     path('aircraft.json', views.aircraft, name='aircraft'),
     path('aprs.json', views.aprs, name='aprs'),
     path('profile/campus', views.set_profile_campus, name='set_profile_campus'),
+    path('bootstrap/<str:export_uuid>', views.bootstrap, name='bootstrap'),
 ]

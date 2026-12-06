@@ -1,4 +1,8 @@
+import uuid
+
+from django import forms
 from django.contrib import admin
+from django.contrib.auth.models import User
 
 from .models import *
 
@@ -25,6 +29,37 @@ class StationMeasureAdmin(admin.ModelAdmin):
 
 class CampusAdmin(admin.ModelAdmin):
     list_display = [f.name for f in Campus._meta.fields]
+
+class ExportAdminForm(forms.ModelForm):
+    class Meta:
+        model = Export
+        fields = ('uuid', 'user', 'campus', 'start_date', 'end_date')
+        widgets = {
+            'uuid': forms.TextInput(attrs={'readonly': 'readonly', 'size': 36}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.is_bound and not self.instance.pk:
+            generated = self.instance.uuid or uuid.uuid4()
+            self.instance.uuid = generated
+            self.initial['uuid'] = generated
+
+
+class ExportAdmin(admin.ModelAdmin):
+    form = ExportAdminForm
+    list_display = [f.name for f in Export._meta.fields]
+    fields = ('uuid', 'user', 'campus', 'start_date', 'end_date')
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == 'user':
+            kwargs['queryset'] = User.objects.order_by('username')
+            # Admin CSS sets select { height: 1.875rem }, which collapses a
+            # scrolling list to one line. 18.75rem is about ten times that.
+            kwargs['widget'] = forms.Select(attrs={'size': 20, 'style': 'height: 18.75rem;'})
+        elif db_field.name == 'campus':
+            kwargs['queryset'] = Campus.objects.order_by('name')
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 class VehicleAdmin(admin.ModelAdmin):
     list_display = [f.name for f in Vehicle._meta.fields]
@@ -70,6 +105,7 @@ admin.site.register(TextLog, TextLogAdmin)
 admin.site.register(NeighborLog, NeighborLogAdmin)
 admin.site.register(StationMeasure, StationMeasureAdmin)
 admin.site.register(Campus, CampusAdmin)
+admin.site.register(Export, ExportAdmin)
 admin.site.register(Vehicle, VehicleAdmin)
 admin.site.register(Crew, CrewAdmin)
 admin.site.register(Crewmember, CrewmemberAdmin)

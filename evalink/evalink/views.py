@@ -1,10 +1,12 @@
-from django.http import JsonResponse, HttpResponseNotFound, HttpResponse
+from uuid import UUID
+
+from django.http import JsonResponse, HttpResponseNotFound, HttpResponse, Http404
 from django.contrib.auth.decorators import login_required
 from django.utils import timezone
 from evalink.models import *
 from datetime import date, timedelta, datetime
 from django.utils.dateparse import parse_date
-from django.shortcuts import render, redirect
+from django.shortcuts import get_object_or_404, render, redirect
 from django.db.models import Q
 from dotenv import load_dotenv
 from .forms import ChatForm
@@ -1474,3 +1476,19 @@ def eva_statistics(request):
     }
     
     return render(request, 'eva_statistics.html', context)
+
+
+def bootstrap(request, export_uuid):
+    """Return campus bootstrap JSON for an export UUID. Unknown UUIDs are 404."""
+    token = str(export_uuid)
+    if token.endswith('.json'):
+        token = token[:-5]
+    try:
+        parsed = UUID(token)
+    except ValueError:
+        raise Http404
+    export = get_object_or_404(
+        Export.objects.select_related('user', 'campus', 'campus__inner_geofence', 'campus__outer_geofence'),
+        uuid=parsed,
+    )
+    return JsonResponse(export.as_bootstrap(), json_dumps_params={'indent': 2})

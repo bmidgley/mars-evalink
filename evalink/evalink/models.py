@@ -1,5 +1,6 @@
 from datetime import timezone as datetime_timezone
 import random
+import uuid
 
 from django.db import models
 from django.conf import settings
@@ -171,6 +172,14 @@ class Geofence(models.Model):
     def outside(self, lat, lon):
         return lat < self.latitude1 or lat > self.latitude2 or lon < self.longitude1 or lon > self.longitude2
 
+    def as_bootstrap(self):
+        return {
+            'latitude1': self.latitude1,
+            'longitude1': self.longitude1,
+            'latitude2': self.latitude2,
+            'longitude2': self.longitude2,
+        }
+
 class UserProfile(models.Model):
     """One-to-one extension of User; use for app-specific user data (e.g. campus)."""
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profile', db_index=True)
@@ -195,6 +204,51 @@ class Campus(models.Model):
     outer_geofence = models.ForeignKey(Geofence, related_name='outer_campus_set', on_delete=models.SET_NULL, null=True, db_index=True, blank=True)
     time_zone = models.TextField(null=False, default='America/Denver')
     updated_at = models.DateTimeField(null=False, db_index=True, auto_now=True)
+
+    def __str__(self):
+        return self.name
+
+    def as_bootstrap(self):
+        return {
+            'name': self.name,
+            'latitude': self.latitude,
+            'longitude': self.longitude,
+            'altitude': self.altitude,
+            'mailing_address': self.mailing_address or '',
+            'inner_geofence': self.inner_geofence.as_bootstrap() if self.inner_geofence_id else None,
+            'outer_geofence': self.outer_geofence.as_bootstrap() if self.outer_geofence_id else None,
+            'time_zone': self.time_zone,
+            'updated_at': self.updated_at.isoformat() if self.updated_at else '',
+        }
+
+
+class Export(models.Model):
+    """Token that lets a client bootstrap a campus for one user."""
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, db_index=True)
+    campus = models.ForeignKey(Campus, on_delete=models.CASCADE, db_index=True)
+    start_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text='When set, the oldest date allowed for log export.',
+    )
+    end_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text='When set, the newest date allowed for log export.',
+    )
+
+    def as_bootstrap(self):
+        user = self.user
+        return {
+            'user': {
+                'name': user.get_full_name(),
+                'email': user.email,
+                'logname': user.username,
+            },
+            'campus': self.campus.as_bootstrap(),
+        }
+
 
 class Vehicle(models.Model):
     name = models.CharField(max_length=64, db_index=True, null=False)

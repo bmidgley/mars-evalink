@@ -5,8 +5,9 @@ from django.utils import timezone
 from datetime import datetime, timedelta
 import json
 import os
+import uuid
 from unittest.mock import patch
-from .models import Campus, Station, Hardware, Geofence, StationProfile
+from .models import Campus, Export, Station, Hardware, Geofence, StationProfile
 from .test_mqtt_utils import mock_mqtt_client, create_test_mqtt_message
 from . import handler
 
@@ -589,3 +590,90 @@ class NodeinfoHandlerTestCase(TestCase):
         self.station.refresh_from_db()
         self.assertEqual(self.station.name, 'New Long Name')
         self.assertEqual(self.station.short_name, 'NEW')
+
+
+class BootstrapExportTestCase(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(
+            username='ada',
+            password='testpass123',
+            email='a@b.co',
+            first_name='Ada',
+            last_name='Lovelace',
+        )
+        self.inner = Geofence.objects.create(
+            latitude1=12.34,
+            longitude1=45.67,
+            latitude2=12.50,
+            longitude2=45.90,
+        )
+        self.outer = Geofence.objects.create(
+            latitude1=12.00,
+            longitude1=45.00,
+            latitude2=13.00,
+            longitude2=46.00,
+        )
+        self.campus = Campus.objects.create(
+            name='MDRS',
+            latitude=38.4065,
+            longitude=-110.7919,
+            altitude=1370.5,
+            mailing_address='Hanksville, UT',
+            inner_geofence=self.inner,
+            outer_geofence=self.outer,
+            time_zone='America/Denver',
+        )
+        self.export = Export.objects.create(user=self.user, campus=self.campus)
+
+    def test_bootstrap_returns_user_and_campus(self):
+        response = self.client.get(reverse('bootstrap', args=[self.export.uuid]))
+        self.assertEqual(response.status_code, 200)
+        json_response = self.client.get(f'/bootstrap/{self.export.uuid}.json')
+        self.assertEqual(json_response.status_code, 200)
+        self.assertEqual(json_response.json()['user']['logname'], 'ada')
+        data = response.json()
+        self.assertEqual(data['user'], {
+            'name': 'Ada Lovelace',
+            'email': 'a@b.co',
+            'logname': 'ada',
+        })
+        campus = data['campus']
+        self.assertEqual(campus['name'], 'MDRS')
+        self.assertEqual(campus['latitude'], 38.4065)
+        self.assertEqual(campus['longitude'], -110.7919)
+        self.assertEqual(campus['altitude'], 1370.5)
+        self.assertEqual(campus['mailing_address'], 'Hanksville, UT')
+        self.assertEqual(campus['time_zone'], 'America/Denver')
+        self.assertEqual(campus['inner_geofence'], {
+            'latitude1': 12.34,
+            'longitude1': 45.67,
+            'latitude2': 12.50,
+            'longitude2': 45.90,
+        })
+        self.assertEqual(campus['outer_geofence']['latitude1'], 12.00)
+        self.assertTrue(campus['updated_at'])
+
+    def test_bootstrap_unknown_uuid_is_404(self):
+        response = self.client.get(reverse('bootstrap', args=['11111111-1111-1111-1111-111111111111']))
+        self.assertEqual(response.status_code, 404)
+
+    def test_export_uuid_is_generated(self):
+        self.assertIsNotNone(self.export.uuid)
+        other = Export.objects.create(user=self.user, campus=self.campus)
+        self.assertNotEqual(self.export.uuid, other.uuid)
+
+    def test_admin_form_saves_the_uuid_it_shows(self):
+        from evalink.admin import ExportAdminForm
+        shown = uuid.uuid4()
+        form = ExportAdminForm(data={
+            'uuid': str(shown),
+            'user': self.user.pk,
+            'campus': self.campus.pk,
+            'start_date': '',
+            'end_date': '',
+        })
+        self.assertTrue(form.is_valid(), form.errors)
+        export = form.save()
+        self.assertEqual(export.uuid, shown)
+        self.assertEqual(str(self.campus), 'MDRS')
