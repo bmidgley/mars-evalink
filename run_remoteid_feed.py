@@ -3,7 +3,7 @@
 Standalone RemoteID listener.
 
 Reads an ESP32-S3 RemoteID serial stream and publishes each valid JSON
-message to MQTT at:
+message from the local calendar day to MQTT at:
 
   {MQTT_TOPIC}/aircraft/<hex>
 
@@ -25,7 +25,9 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 
 try:
@@ -92,6 +94,85 @@ def _location_from_message(message: dict) -> tuple[float | None, float | None, f
     except (TypeError, ValueError):
         alt = None
     return lat, lon, alt
+
+
+# Same zone as evalink.settings.TIME_ZONE and the campus default. The
+# detector replays stored flights on boot; their iso values are the original
+# detection times, not "now".
+REMOTEID_LOCAL_TZ = "America/Denver"
+
+
+def _local_zone():
+    name = (_env("REMOTEID_TZ") or REMOTEID_LOCAL_TZ).strip() or REMOTEID_LOCAL_TZ
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        return datetime.now().astimezone().tzinfo
+
+
+def _parse_iso(value) -> datetime | None:
+    """Parse a RemoteID iso timestamp. Z means UTC."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _is_detection_today(message: dict, tz=None) -> bool:
+    """True when iso falls on today's date in tz.
+
+    The firmware keeps old detections and emits them again after a serial
+    connect resets the board. iso is when the drone was seen, so a replay
+    is not today even though it arrives now.
+    """
+    detected = _parse_iso(message.get("iso") if isinstance(message, dict) else None)
+    if detected is None:
+        return False
+    if tz is None:
+        tz = _local_zone()
+    return detected.astimezone(tz).date() == datetime.now(tz).date()
+
+
+def _decode_uas_id(raw: str) -> str | None:
+    """Decode a hex-encoded OpenDroneID UAS ID to its ASCII serial.
+
+    This detector sends the 20-byte Basic ID as hex. DJI serials are ASCII
+    and all start with 1581, so the hex form all starts with 31353831.
+    """
+    text = raw.strip()
+    if len(text) < 16 or len(text) % 2 or re.fullmatch(r"[0-9A-Fa-f]+", text) is None:
+        return None
+    try:
+        data = bytes.fromhex(text).rstrip(b"\x00")
+    except ValueError:
+        return None
+    if len(data) < 8 or any(b < 32 or b > 126 for b in data):
+        return None
+    return data.decode("ascii")
+
+
+def _aircraft_code(raw_id: str) -> str | None:
+    """Identity used in the MQTT topic and on the map."""
+    raw_id = raw_id.strip()
+    if not raw_id:
+        return None
+    decoded = _decode_uas_id(raw_id)
+    code = decoded if decoded else raw_id.upper()
+    if re.fullmatch(r"[0-9A-Fa-f]+", raw_id) is None and decoded is None:
+        return None
+    if re.fullmatch(r"[A-Za-z0-9._:-]+", code) is None:
+        return None
+    return code
 
 
 def _format_location(lat: float | None, lon: float | None, alt: float | None) -> str:
@@ -323,8 +404,11 @@ def main() -> int:
     print(f"MQTT connected; will publish to {publish_pattern}")
 
     print(f"Listening for RemoteID on {port} @ {baud}")
+    local_tz = _local_zone()
+    print(f"Publishing drones whose iso date is today in {local_tz}")
 
     verbose = args.verbose
+    skipped_other_days = 0
 
     try:
         ser = _open_serial(port, baud)
@@ -362,21 +446,29 @@ def main() -> int:
                     print(f"[skip] JSON is not an object", flush=True)
                 continue
 
-            raw_hex_code = str(message.get("ID") or "").strip()
-            if not raw_hex_code:
+            raw_id = str(message.get("ID") or "").strip()
+            hex_code = _aircraft_code(raw_id)
+            if not hex_code:
                 if verbose:
-                    print(f"[skip] no ID in message", flush=True)
+                    print(f'[skip] invalid ID: "{raw_id}"', flush=True)
                 continue
-            if re.fullmatch(r"[0-9A-Fa-f]+", raw_hex_code) is None:
-                if verbose:
-                    print(f'[skip] invalid ID: "{raw_hex_code}"', flush=True)
+            if not _is_detection_today(message, tz=local_tz):
+                skipped_other_days += 1
+                if verbose or skipped_other_days == 1 or skipped_other_days % 50 == 0:
+                    today = datetime.now(local_tz).date().isoformat()
+                    print(
+                        f"Skipping {hex_code}: iso {message.get('iso')!r} is not {today} "
+                        f"({skipped_other_days} skipped)",
+                        flush=True,
+                    )
                 continue
 
-            hex_code = raw_hex_code.upper()
             topic = _aircraft_topic(topic_root, hex_code)
 
             payload = dict(message)
             payload["source"] = "remoteid"
+            # Map popup prefers flight over the raw aircraft key.
+            payload["flight"] = hex_code
             client.publish(topic, json.dumps(payload, separators=(",", ":")))
 
             if verbose:

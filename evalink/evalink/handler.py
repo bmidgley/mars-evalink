@@ -330,6 +330,13 @@ def process_aircraft(hex_code, message):
         current_time_tz = current_time.astimezone(tz)
         today = current_time_tz.date()
         timestamp = _parse_timestamp(message.get('iso'), current_time)
+        if is_remoteid:
+            # Detector firmware replays stored flights on boot. iso is the
+            # original detection time; only today's local date is live.
+            detected = _parse_timestamp(message.get('iso'), None)
+            if detected is None or detected.astimezone(tz).date() != today:
+                return
+            timestamp = detected
 
         aircraft, created = Aircraft.objects.get_or_create(
             hex=hex_code,

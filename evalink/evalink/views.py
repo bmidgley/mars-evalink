@@ -965,6 +965,7 @@ def haversine_distance(lat1, lon1, lat2, lon2):
 def aircraft(request):
     """Return aircraft with latest positions from the last 15 minutes."""
     cutoff_time = timezone.now() - timedelta(minutes=15)
+    local_today = timezone.localdate()
 
     # Latest position per aircraft within the freshness window.
     recent_positions = (
@@ -982,6 +983,17 @@ def aircraft(request):
             features = {}
         else:
             features = aircraft.features
+
+        # RemoteID replays keep their original iso on the position timestamp.
+        # updated_at is ingest time, so a replay looks fresh unless we check the date.
+        if features.get('source') == 'remoteid':
+            seen_at = position.timestamp
+            if seen_at is None:
+                continue
+            if timezone.is_naive(seen_at):
+                seen_at = timezone.make_aware(seen_at, timezone.utc)
+            if timezone.localtime(seen_at).date() != local_today:
+                continue
 
         # Position from AircraftPositionLog; metadata from latest aircraft.features when present.
         altitude = position.altitude
