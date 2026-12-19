@@ -194,6 +194,11 @@ def _normalize_serial_port(port: str) -> str:
     return port
 
 
+# USB CDC glitches and brief unplugs raise SerialException from readline().
+# Pause this long between reopen attempts so the device can re-enumerate.
+SERIAL_RETRY_SECS = 2.0
+
+
 def _open_serial(port: str, baud: int):
     """Open serial without toggling DTR/RTS (avoids ESP32 reset on connect)."""
     import serial as _serial
@@ -208,6 +213,35 @@ def _open_serial(port: str, baud: int):
     ser.rts = False
     ser.open()
     return ser
+
+
+def _close_serial(ser) -> None:
+    if ser is None:
+        return
+    try:
+        ser.close()
+    except Exception:
+        pass
+
+
+def _open_serial_with_retry(port: str, baud: int, serial_mod, announce: str):
+    """Keep trying to open the serial port until it succeeds or Ctrl+C."""
+    attempt = 0
+    while True:
+        try:
+            ser = _open_serial(port, baud)
+            if attempt:
+                print(f"Serial port {port} is open @ {baud}", flush=True)
+            return ser
+        except (serial_mod.SerialException, OSError) as e:
+            attempt += 1
+            print(
+                f"{announce}: {e!r}; pausing {SERIAL_RETRY_SECS:.0f}s to retry "
+                f"(attempt {attempt})",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(SERIAL_RETRY_SECS)
 
 
 def parse_args() -> argparse.Namespace:
@@ -403,22 +437,41 @@ def main() -> int:
         return 1
     print(f"MQTT connected; will publish to {publish_pattern}")
 
-    print(f"Listening for RemoteID on {port} @ {baud}")
     local_tz = _local_zone()
     print(f"Publishing drones whose iso date is today in {local_tz}")
 
     verbose = args.verbose
     skipped_other_days = 0
+    ser = None
 
     try:
-        ser = _open_serial(port, baud)
-    except serial.SerialException as e:
-        print(f"ERROR: Cannot open serial port {port}: {e!r}", file=sys.stderr)
-        return 1
-
-    try:
+        ser = _open_serial_with_retry(
+            port,
+            baud,
+            serial,
+            announce=f"Cannot open serial port {port}",
+        )
+        print(f"Listening for RemoteID on {port} @ {baud}")
         while True:
-            raw = ser.readline()
+            try:
+                raw = ser.readline()
+            except (serial.SerialException, OSError) as e:
+                print(
+                    f"\nSerial read failed on {port}: {e!r}; pausing to retry",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                _close_serial(ser)
+                ser = None
+                time.sleep(SERIAL_RETRY_SECS)
+                ser = _open_serial_with_retry(
+                    port,
+                    baud,
+                    serial,
+                    announce=f"Cannot reopen serial port {port}",
+                )
+                print(f"Listening for RemoteID on {port} @ {baud}", flush=True)
+                continue
             if not raw:
                 continue
 
@@ -480,10 +533,7 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\nStopping RemoteID feed.")
     finally:
-        try:
-            ser.close()
-        except Exception:
-            pass
+        _close_serial(ser)
         try:
             client.loop_stop()
             client.disconnect()
