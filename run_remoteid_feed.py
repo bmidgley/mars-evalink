@@ -15,11 +15,15 @@ Typical usage:
 
 Or with explicit args:
   python3 run_remoteid_feed.py --port /dev/serial/by-id/... --baud 115200
+
+Each published report is written to stdout as a CSV row. The first line is
+the header: id,lat,lon,alt,iso. Status messages go to stderr.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import re
@@ -175,13 +179,31 @@ def _aircraft_code(raw_id: str) -> str | None:
     return code
 
 
-def _format_location(lat: float | None, lon: float | None, alt: float | None) -> str:
-    if lat is None or lon is None:
-        return "location unknown"
-    parts = [f"lat={lat:.6f}", f"lon={lon:.6f}"]
-    if alt is not None:
-        parts.append(f"alt={alt:.1f}m")
-    return ", ".join(parts)
+CSV_HEADER = ("id", "lat", "lon", "alt", "iso")
+
+
+def _csv_cell(value) -> str:
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _drone_csv_row(hex_code: str, message: dict) -> list[str]:
+    """CSV fields matching CSV_HEADER for one published report."""
+    lat, lon, alt = _location_from_message(message)
+    iso = message.get("iso")
+    if isinstance(iso, str):
+        iso_text = iso.strip()
+    elif iso is None:
+        iso_text = ""
+    else:
+        iso_text = str(iso)
+    return [hex_code, _csv_cell(lat), _csv_cell(lon), _csv_cell(alt), iso_text]
+
+
+def _write_csv_row(row) -> None:
+    csv.writer(sys.stdout, lineterminator="\n").writerow(row)
+    sys.stdout.flush()
 
 
 def _normalize_serial_port(port: str) -> str:
@@ -231,7 +253,7 @@ def _open_serial_with_retry(port: str, baud: int, serial_mod, announce: str):
         try:
             ser = _open_serial(port, baud)
             if attempt:
-                print(f"Serial port {port} is open @ {baud}", flush=True)
+                print(f"Serial port {port} is open @ {baud}", file=sys.stderr, flush=True)
             return ser
         except (serial_mod.SerialException, OSError) as e:
             attempt += 1
@@ -389,7 +411,10 @@ def main() -> int:
     raw_port = port
     port = _normalize_serial_port(port)
     if port != raw_port:
-        print(f"Using {port} (macOS call-out device; {raw_port} often receives no data)")
+        print(
+            f"Using {port} (macOS call-out device; {raw_port} often receives no data)",
+            file=sys.stderr,
+        )
     if not topic_root:
         print("ERROR: Set MQTT_TOPIC in .env / environment or pass --topic-root.", file=sys.stderr)
         return 2
@@ -411,8 +436,11 @@ def main() -> int:
 
     # Import-time networking is avoided; we connect only after env/args validation.
     publish_pattern = _aircraft_topic(topic_root, "<hex>")
-    print(f"MQTT topic prefix from MQTT_TOPIC: {topic_root!r}")
-    print(f"Connecting to MQTT {mqtt_server}:{mqtt_port} (TLS enabled: {mqtt_tls})")
+    print(f"MQTT topic prefix from MQTT_TOPIC: {topic_root!r}", file=sys.stderr)
+    print(
+        f"Connecting to MQTT {mqtt_server}:{mqtt_port} (TLS enabled: {mqtt_tls})",
+        file=sys.stderr,
+    )
     client = mqtt.Client()
     if mqtt_tls:
         client.tls_set()
@@ -435,10 +463,10 @@ def main() -> int:
         print("ERROR: MQTT broker did not acknowledge connection in time.", file=sys.stderr)
         client.loop_stop()
         return 1
-    print(f"MQTT connected; will publish to {publish_pattern}")
+    print(f"MQTT connected; will publish to {publish_pattern}", file=sys.stderr)
 
     local_tz = _local_zone()
-    print(f"Publishing drones whose iso date is today in {local_tz}")
+    print(f"Publishing drones whose iso date is today in {local_tz}", file=sys.stderr)
 
     verbose = args.verbose
     skipped_other_days = 0
@@ -451,7 +479,8 @@ def main() -> int:
             serial,
             announce=f"Cannot open serial port {port}",
         )
-        print(f"Listening for RemoteID on {port} @ {baud}")
+        print(f"Listening for RemoteID on {port} @ {baud}", file=sys.stderr)
+        _write_csv_row(CSV_HEADER)
         while True:
             try:
                 raw = ser.readline()
@@ -470,7 +499,7 @@ def main() -> int:
                     serial,
                     announce=f"Cannot reopen serial port {port}",
                 )
-                print(f"Listening for RemoteID on {port} @ {baud}", flush=True)
+                print(f"Listening for RemoteID on {port} @ {baud}", file=sys.stderr, flush=True)
                 continue
             if not raw:
                 continue
@@ -482,7 +511,7 @@ def main() -> int:
             # Firmware emits debug lines; README says only JSON lines start with "{"
             if not line.lstrip().startswith("{"):
                 if verbose:
-                    print(f"[serial] {line}", flush=True)
+                    print(f"[serial] {line}", file=sys.stderr, flush=True)
                 continue
             if line.lstrip() != line:
                 line = line.lstrip()
@@ -491,19 +520,19 @@ def main() -> int:
                 message = json.loads(line)
             except json.JSONDecodeError:
                 if verbose:
-                    print(f"[skip] bad JSON: {line[:200]}", flush=True)
+                    print(f"[skip] bad JSON: {line[:200]}", file=sys.stderr, flush=True)
                 continue
 
             if not isinstance(message, dict):
                 if verbose:
-                    print(f"[skip] JSON is not an object", flush=True)
+                    print(f"[skip] JSON is not an object", file=sys.stderr, flush=True)
                 continue
 
             raw_id = str(message.get("ID") or "").strip()
             hex_code = _aircraft_code(raw_id)
             if not hex_code:
                 if verbose:
-                    print(f'[skip] invalid ID: "{raw_id}"', flush=True)
+                    print(f'[skip] invalid ID: "{raw_id}"', file=sys.stderr, flush=True)
                 continue
             if not _is_detection_today(message, tz=local_tz):
                 skipped_other_days += 1
@@ -512,6 +541,7 @@ def main() -> int:
                     print(
                         f"Skipping {hex_code}: iso {message.get('iso')!r} is not {today} "
                         f"({skipped_other_days} skipped)",
+                        file=sys.stderr,
                         flush=True,
                     )
                 continue
@@ -524,14 +554,9 @@ def main() -> int:
             payload["flight"] = hex_code
             client.publish(topic, json.dumps(payload, separators=(",", ":")))
 
-            if verbose:
-                lat, lon, alt = _location_from_message(message)
-                loc = _format_location(lat, lon, alt)
-                print(f"RemoteID {hex_code}: {loc} -> {topic}", flush=True)
-            else:
-                print(".", end="", flush=True)
+            _write_csv_row(_drone_csv_row(hex_code, message))
     except KeyboardInterrupt:
-        print("\nStopping RemoteID feed.")
+        print("Stopping RemoteID feed.", file=sys.stderr)
     finally:
         _close_serial(ser)
         try:
