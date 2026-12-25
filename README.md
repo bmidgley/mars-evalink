@@ -313,4 +313,22 @@ Stop with Ctrl+C. You should see `Listening for RemoteID on ...` and `RemoteID <
 
 On macOS, if the listener is silent but a serial monitor shows data, set `REMOTEID_PORT` to the `/dev/cu.usbmodem*` path (not `/dev/tty.usbmodem*`). The script auto-rewrites `tty` to `cu` when both exist.
 
+### Run as a systemd service
+
+On Linux, install a service that starts `run_remoteid_feed.py` at boot and writes its output to the systemd journal. `.env` at the repo root must already set `REMOTEID_PORT`, `MQTT_TOPIC`, and `MQTT_SERVER`. The `python` on your PATH must be able to import `pyserial` and `paho-mqtt` (`pip install pyserial` if needed).
+
+From the repo root, as the account that should run the feed:
+
+```bash
+./install_remoteid.sh
+```
+
+The installer records that `python` from PATH, then asks for sudo to write `/etc/systemd/system/remoteid.service`, enable the unit, and start it. The process runs as the caller. Override that account with `REMOTEID_USER`.
+
+Follow the logs:
+
+```bash
+sudo journalctl -u remoteid -f
+```
+
 Flow: ESP32 serial -> `run_remoteid_feed` -> MQTT `{MQTT_TOPIC}/aircraft/{ID}` -> evalink MQTT handler -> map.
