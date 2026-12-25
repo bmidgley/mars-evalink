@@ -289,8 +289,6 @@ Put these in `.env` at the repo root (or export them). `load_dotenv()` is called
 | `CAMPUS` | Must match a `Campus` name in the database; RemoteID aircraft are assigned to this campus |
 | Database vars | Same `HOST`, `NAME`, `PORT`, `DBUSER`, `PASSWORD`, `SSLMODE` as normal evalink |
 
-Install pyserial once: `pip install pyserial` (not listed in `requirements.txt`).
-
 ### Invoke the listener
 
 From the repo root, with evalink already running (gunicorn or `runserver`) so the MQTT subscriber in `evalink/__init__.py` can store aircraft:
