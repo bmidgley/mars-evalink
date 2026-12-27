@@ -326,7 +326,7 @@ The installer records that `python` from PATH, then asks for sudo to write `/etc
 Follow the logs:
 
 ```bash
-sudo journalctl -u remoteid -f
+journalctl -u remoteid -f
 ```
 
 Flow: ESP32 serial -> `run_remoteid_feed` -> MQTT `{MQTT_TOPIC}/aircraft/{ID}` -> evalink MQTT handler -> map.

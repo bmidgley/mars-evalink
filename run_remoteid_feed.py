@@ -17,7 +17,7 @@ Or with explicit args:
   python3 run_remoteid_feed.py --port /dev/serial/by-id/... --baud 115200
 
 Each published report is written to stdout as a CSV row. The first line is
-the header: id,lat,lon,alt,iso. Status messages go to stderr.
+the header: id,lat,lon,alt,iso,transport. Status messages go to stderr.
 """
 
 from __future__ import annotations
@@ -179,7 +179,7 @@ def _aircraft_code(raw_id: str) -> str | None:
     return code
 
 
-CSV_HEADER = ("id", "lat", "lon", "alt", "iso")
+CSV_HEADER = ("id", "lat", "lon", "alt", "iso", "transport")
 
 
 def _csv_cell(value) -> str:
@@ -198,7 +198,12 @@ def _drone_csv_row(hex_code: str, message: dict) -> list[str]:
         iso_text = ""
     else:
         iso_text = str(iso)
-    return [hex_code, _csv_cell(lat), _csv_cell(lon), _csv_cell(alt), iso_text]
+    if "transport" not in message or message.get("transport") is None:
+        transport_text = ""
+    else:
+        transport = message.get("transport")
+        transport_text = transport if isinstance(transport, str) else str(transport)
+    return [hex_code, _csv_cell(lat), _csv_cell(lon), _csv_cell(alt), iso_text, transport_text]
 
 
 def _write_csv_row(row) -> None:
