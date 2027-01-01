@@ -309,6 +309,8 @@ Optional overrides:
 
 Stop with Ctrl+C. You should see `Listening for RemoteID on ...` and `RemoteID <hex>: lat=...` when valid JSON lines arrive. Use `--verbose` to print firmware debug lines and skipped JSON.
 
+If the serial device disconnects or returns a transient USB error such as `device reports readiness to read but returned no data`, the listener pauses, retries opening the port, and continues. Ctrl+C still stops it during that pause.
+
 On macOS, if the listener is silent but a serial monitor shows data, set `REMOTEID_PORT` to the `/dev/cu.usbmodem*` path (not `/dev/tty.usbmodem*`). The script auto-rewrites `tty` to `cu` when both exist.
 
 ### Run as a systemd service

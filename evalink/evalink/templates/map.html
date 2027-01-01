@@ -1558,7 +1558,21 @@
                 </svg>
             `;
 
-            let icons = {"person": svgPerson, "infrastructure": svgTower, "antenna": svgAntenna, "flag": svgFlag};
+            const svgVehicle = `
+            <svg enable-background="new 0 0 24 24" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg" xmlns:bx="https://boxy-svg.com">
+                <defs/>
+                <path d="M 1.25 15.55 L 1.25 9.15 L 7.55 9.15 L 7.85 8.45 L 8.35 8.45 L 8.55 3.25 L 15.15 3.25 L 16.85 9.85 L 20.55 10.55 L 21.15 12.55 L 22.75 12.75 L 22.75 14.85 L 21.45 14.85 L 21.45 15.55 L 21.15 15.55 A 3.65 3.65 0 0 1 13.85 15.55 L 10.15 15.55 A 3.65 3.65 0 0 1 2.85 15.55 Z M 9.25 4.25 L 14.55 4.25 L 16.05 9.75 L 9.25 9.75 Z" fill-rule="evenodd" stroke-linejoin="round" ${style}/>
+                <path d="M 1.25 10.15 L 7.55 10.15" ${style}/>
+                <path d="M 7.95 9.15 L 7.95 15.15" ${style}/>
+                <path d="M 16.55 10.05 L 16.55 15.15" ${style}/>
+                <path d="M 20.55 10.55 L 21.15 12.55" ${style}/>
+                <circle cx="6.5" cy="18.45" r="3.45" ${style}/>
+                <circle cx="17.5" cy="18.45" r="3.45" ${style}/>
+                <circle cx="6.5" cy="18.45" r="1.3" ${style}/>
+                <circle cx="17.5" cy="18.45" r="1.3" ${style}/>
+            </svg>`;
+
+            let icons = {"person": svgPerson, "infrastructure": svgTower, "antenna": svgAntenna, "flag": svgFlag, "vehicle": svgVehicle};
 
             return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(icons[nodeType] || svgTower);
         }
